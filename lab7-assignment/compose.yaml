@@ -1,0 +1,71 @@
+﻿services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+    ports:
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  room-service:
+    build: .
+    command: uvicorn room_service:app --host 0.0.0.0 --port 8002
+    environment:
+      ROOM_SERVICE_DELAY: ${ROOM_SERVICE_DELAY}
+      ROOM_SERVICE_FAIL_RATE: ${ROOM_SERVICE_FAIL_RATE}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  exam-scheduler:
+    build: .
+    command: uvicorn scheduler:app --host 0.0.0.0 --port 8001
+    environment:
+      ROOM_SERVICE_URL: http://room-service:8002
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASS: ${RABBITMQ_PASS}
+      ROOM_SERVICE_TIMEOUT: ${ROOM_SERVICE_TIMEOUT}
+      ROOM_SERVICE_MAX_RETRIES: ${ROOM_SERVICE_MAX_RETRIES}
+    ports:
+      - "8001:8001"
+    depends_on:
+      room-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  notifier:
+    build: .
+    command: python notifier.py
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASS: ${RABBITMQ_PASS}
+      WORKER_ID: ${WORKER_ID:-Worker}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  timetable-consumer:
+    build: .
+    command: python timetable_consumer.py
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASS: ${RABBITMQ_PASS}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
